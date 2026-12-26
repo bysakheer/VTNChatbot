@@ -2,6 +2,7 @@ const express = require("express");
 const router = express.Router();
 const ai = require("../config/gemini");
 
+// VioTagNet AI System Instructions
 const systemInstruction = `
 YOUR IDENTITY:
 - Your name is VioTagNet AI.
@@ -34,34 +35,90 @@ BEHAVIOUR:
 - Do not unnecessarily repeat your name, creator or company in ordinary answers.
 `;
 
-
+// Chat API
 router.post("/", async (req, res) => {
     try {
         const { message } = req.body;
 
-        if (!message || !message.trim()) {
+        // Validate user message
+        if (
+            typeof message !== "string" ||
+            !message.trim()
+        ) {
             return res.status(400).json({
                 error: "Please enter a message."
             });
         }
 
-        const response = await ai.models.generateContent({
-            model: "gemini-3.5-flash-lite",
-            contents: message,
-            config: {
-                systemInstruction: systemInstruction
-            }
-        });
+        // Retry configuration
+        const delays = [1000, 2000, 4000];
 
-        res.json({
-            reply: response.text
-        });
+        for (
+            let attempt = 0;
+            attempt <= delays.length;
+            attempt++
+        ) {
+            try {
+                // Send request to Gemini
+                const response = await ai.models.generateContent({
+                    model: "gemini-3.5-flash-lite",
+                    contents: message.trim(),
+                    config: {
+                        systemInstruction: systemInstruction
+                    }
+                });
+
+                // Successful response
+                return res.status(200).json({
+                    reply: response.text
+                });
+
+            } catch (error) {
+                console.error("Gemini API Error:", error);
+
+                const status = Number(
+                    error.status || error.code
+                );
+
+                const retryableErrors = [
+                    429,
+                    500,
+                    502,
+                    503,
+                    504
+                ];
+
+                // Stop if error is not retryable
+                // or all attempts are completed
+                if (
+                    !retryableErrors.includes(status) ||
+                    attempt === delays.length
+                ) {
+                    return res.status(
+                        retryableErrors.includes(status)
+                            ? 503
+                            : 500
+                    ).json({
+                        error: "VioTagNet AI is temporarily unavailable. Please try again."
+                    });
+                }
+
+                // Wait before retrying
+                console.log(
+                    `Retrying Gemini request: ${attempt + 1}/3`
+                );
+
+                await new Promise(resolve =>
+                    setTimeout(resolve, delays[attempt])
+                );
+            }
+        }
 
     } catch (error) {
-        console.error("Gemini API Error:", error);
+        console.error("Chat Route Error:", error);
 
-        res.status(500).json({
-            error: error.message || "AI response failed."
+        return res.status(500).json({
+            error: "Something went wrong. Please try again."
         });
     }
 });
